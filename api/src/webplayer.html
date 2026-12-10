@@ -17,6 +17,7 @@ function push(s) {
     return;
   }
   const t = s.track_window && s.track_window.current_track;
+  if (t && window.rustifyAudio) rustifyAudio.track(t.uri);
   describe(s, t);
   send({
     type: "state",

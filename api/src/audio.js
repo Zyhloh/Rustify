@@ -7,7 +7,10 @@
 
   let settings = { eq: false, bands: [0, 0, 0, 0, 0, 0], level: "normal", mono: false, fade: 0, quality: "very_high", normalize: true };
   const gains = new Map();
+  const trackGains = new Map();
   let trackGain = 0;
+  let fetchedGain = null;
+  let currentTrack = "";
 
   const pick = list => {
     if (!Array.isArray(list)) return list;
@@ -22,6 +25,9 @@
       const manifest = track && track.manifest;
       if (!manifest) continue;
       for (const key of Object.keys(manifest)) manifest[key] = pick(manifest[key]);
+      const file = Object.values(manifest).flat().find(f => f && typeof f.gain_db === "number");
+      const meta = track.metadata || {};
+      if (file) for (const uri of [meta.uri, meta.linked_from_uri]) uri && trackGains.set(uri, file.gain_db);
     }
     return data;
   };
@@ -59,10 +65,7 @@
   window.fetch = function (input, init) {
     const url = typeof input === "string" ? input : (input && input.url) || "";
     const audio = url.match(/\/audio\/([0-9a-f]{40})/);
-    if (audio && gains.has(audio[1])) {
-      trackGain = gains.get(audio[1]);
-      graphs.forEach(tune);
-    }
+    if (audio && gains.has(audio[1])) fetchedGain = gains.get(audio[1]);
     const pending = fetch0.apply(this, arguments);
     if (!url.includes("/track-playback/v1/")) return pending;
     return pending.then(res => {
@@ -93,9 +96,24 @@
     g.mono.channelCountMode = settings.mono ? "explicit" : "max";
   };
 
+  const adopt = gain => {
+    if (typeof gain !== "number" || gain === trackGain) return;
+    trackGain = gain;
+    graphs.forEach(tune);
+  };
+
+  const follow = uri => {
+    currentTrack = uri || "";
+    adopt(trackGains.get(currentTrack));
+  };
+
   const wire = el => {
     if (el.__rustify) return;
     el.__rustify = true;
+    el.addEventListener("loadstart", () => {
+      adopt(fetchedGain);
+      setTimeout(() => adopt(trackGains.get(currentTrack)), 400);
+    });
     try {
       const ctx = new AudioContext({ latencyHint: "playback" });
       const source = ctx.createMediaElementSource(el);
@@ -130,6 +148,7 @@
       });
       const g = { ctx, filters, gain, limiter, mono };
       graphs.push(g);
+      if (!isTop && typeof fetchedGain === "number") trackGain = fetchedGain;
       tune(g);
       el.addEventListener("play", () => ctx.state !== "running" && ctx.resume());
     } catch (e) {}
@@ -137,13 +156,17 @@
 
   if (isTop) {
     let current = null;
-    const broadcast = () => {
-      if (!current) return;
+    let playing = "";
+    const post = message => {
       for (const frame of document.querySelectorAll("iframe")) {
         try {
-          frame.contentWindow.postMessage({ rustifyAudio: current }, SDK);
+          frame.contentWindow.postMessage(message, SDK);
         } catch (e) {}
       }
+    };
+    const broadcast = () => {
+      if (current) post({ rustifyAudio: current });
+      if (playing) post({ rustifyTrack: playing });
     };
     window.addEventListener("message", e => {
       if (e.origin === SDK && e.data && e.data.rustifyAudioHello) broadcast();
@@ -155,13 +178,20 @@
         graphs.forEach(tune);
         broadcast();
       },
+      track(uri) {
+        if (uri === playing) return;
+        playing = uri || "";
+        post({ rustifyTrack: playing });
+      },
     };
   } else {
     window.addEventListener("message", e => {
-      if (e.source === window.parent && e.data && e.data.rustifyAudio) {
+      if (e.source !== window.parent || !e.data) return;
+      if (e.data.rustifyAudio) {
         settings = Object.assign(settings, e.data.rustifyAudio);
         graphs.forEach(tune);
       }
+      if (typeof e.data.rustifyTrack === "string") follow(e.data.rustifyTrack);
     });
   }
 
