@@ -396,11 +396,14 @@ pub fn apply_player(app: &App, state: &models::PlayerState) -> Option<TrackChang
         track.uri.strip_prefix("plugin:").and_then(|rest| rest.split_once(':')).and_then(|(plugin, id)| crate::plugins::catalog_uri(plugin, id)).unwrap_or_default()
     };
     player.set_track_alias(alias.as_str().into());
-    player.set_likeable(track.uri.starts_with("spotify:track:") || track.uri.starts_with("spotify:episode:"));
+    player.set_likeable(track.uri.starts_with("spotify:track:") || track.uri.starts_with("spotify:episode:") || track.id.starts_with("spotify:local:"));
     player.set_explicit(track.explicit);
     player.set_artists(
         track.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ").into(),
     );
+    let links: Vec<crate::ArtistLink> = track.artists.iter().map(|a| crate::ArtistLink { id: a.id.as_str().into(), name: a.name.as_str().into() }).collect();
+    player.set_artist_links(slint::ModelRc::new(slint::VecModel::from(links)));
+    player.set_album_id(track.album_id.as_str().into());
 
     let small = track.image_small.as_deref().map(|u| images::key(u, 128)).unwrap_or_default();
     let large = track.image_large.as_deref().map(|u| images::key(u, COVER_PX)).unwrap_or_default();

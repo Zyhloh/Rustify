@@ -161,6 +161,7 @@ impl AppState {
     async fn save(&self, uri: &str, saved: bool) -> anyhow::Result<()> {
         let web = match uri.strip_prefix("spotify:track:") {
             Some(id) => collection::set_liked(&self.web, id, saved).await,
+            None if uri.starts_with("spotify:local:") => Err(anyhow::anyhow!("local files are saved through the library session")),
             None => collection::set_library_item(&self.web, uri, saved).await,
         };
         let Err(web_err) = web else { return Ok(()) };
@@ -182,7 +183,7 @@ impl AppState {
         let Ok(all) = crate::native::collection_checked(&session, "collection").await else { return false };
         let ids: std::collections::HashSet<String> = all
             .into_iter()
-            .filter_map(|u| u.strip_prefix("spotify:track:").map(str::to_owned))
+            .filter_map(|u| if u.starts_with("spotify:local:") { Some(u) } else { u.strip_prefix("spotify:track:").map(str::to_owned) })
             .collect();
         let found = ids.contains(id);
         *self.liked_ids.write().await = Some((Instant::now(), ids));
@@ -302,6 +303,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/local/settings", get(local_settings).post(local_save))
         .route("/local/rescan", post(local_rescan))
         .route("/local/stream/{token}", get(local_stream))
+        .route("/local/art/{token}", get(local_art))
+        .route("/local/saved", post(local_saved))
         .route("/local/play", post(local_play))
         .route("/playlist/{id}/local", post(playlist_local))
         .route("/me", get(me))
@@ -458,6 +461,7 @@ fn local_collection(st: &AppState) -> Collection {
         description: "Music files from the folders you chose in Settings.".into(),
         meta: format!("{count} {}", if count == 1 { "song" } else { "songs" }),
         show_album: true,
+        show_art: true,
         tracks,
         ..Default::default()
     }
@@ -484,6 +488,34 @@ async fn local_save(State(st): Shared, Json(b): Json<crate::local::Settings>) ->
 async fn local_rescan(State(st): Shared) -> ApiResult<Value> {
     let count = rescan(&st).await;
     Ok(Json(json!({ "ok": true, "count": count })))
+}
+
+async fn local_art(State(st): Shared, Path(token): Path<String>) -> axum::response::Response {
+    use axum::{http::StatusCode, response::IntoResponse};
+    let found = tokio::task::spawn_blocking(move || st.local.art(&token)).await.ok().flatten();
+    match found {
+        Some((bytes, kind)) => ([("content-type", kind), ("cache-control", "no-store")], bytes).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct LocalSavedBody {
+    uri: String,
+    liked: Option<bool>,
+}
+
+async fn local_saved(State(st): Shared, Json(b): Json<LocalSavedBody>) -> ApiResult<SavedState> {
+    if b.uri.len() > 700 || crate::local::parse_uri(&b.uri).is_none() {
+        return Err(anyhow::anyhow!("not a local file").into());
+    }
+    if let Some(liked) = b.liked {
+        st.save(&b.uri, liked).await?;
+        st.collections.write().await.remove("collection:liked");
+        st.library_stale().await;
+        return Ok(Json(SavedState { liked, playlists: Vec::new() }));
+    }
+    Ok(Json(SavedState { liked: st.liked_natively(&b.uri).await, playlists: Vec::new() }))
 }
 
 async fn local_stream(State(st): Shared, Path(token): Path<String>, headers: axum::http::HeaderMap) -> axum::response::Response {
@@ -546,6 +578,7 @@ fn tokio_util_stream<R: tokio::io::AsyncRead + Send + Unpin + 'static>(reader: R
 struct LocalPlayBody {
     uris: Vec<String>,
     index: usize,
+    context: Option<String>,
 }
 
 async fn local_play(State(st): Shared, Json(b): Json<LocalPlayBody>) -> ApiResult<Value> {
@@ -563,9 +596,16 @@ async fn local_play(State(st): Shared, Json(b): Json<LocalPlayBody>) -> ApiResul
         }
         return Ok(Json(json!({ "handled": false })));
     };
+    let streamed = |uri: &str| crate::ids::is_uri(uri, &["track", "episode"]);
+    let after = b.uris.iter().skip(b.index).position(|uri| streamed(uri)).map(|offset| b.index + offset);
+    let resume = after.map(|at| {
+        let context = b.context.clone().filter(|c| crate::ids::is_uri(c, &["album", "playlist"]) || crate::ids::is_liked_uri(c));
+        let rest: Vec<String> = b.uris[at..].iter().filter(|uri| streamed(uri)).take(800).cloned().collect();
+        (context, rest)
+    });
     let mut queue = Vec::new();
     let mut index = 0;
-    for (i, uri) in b.uris.iter().enumerate() {
+    for (i, uri) in b.uris.iter().enumerate().take(after.unwrap_or(b.uris.len())) {
         let found = if i == b.index { Some(first.clone()) } else { st.local.present(uri) };
         if let Some(track) = found {
             if i == b.index {
@@ -573,16 +613,16 @@ async fn local_play(State(st): Shared, Json(b): Json<LocalPlayBody>) -> ApiResul
             }
             queue.push(crate::player::ExternalTrack {
                 url: format!("/local/stream/{}", track.token),
+                image: track.art_path().map(|path| format!("http://{}:{}{path}", st.config.api.host, st.config.api.port)).unwrap_or_default(),
                 title: track.title,
                 artist: track.artist,
                 album: track.album,
-                image: String::new(),
                 id: track.uri,
                 start_ms: 0,
             });
         }
     }
-    st.engine.play_local(queue, index).await?;
+    st.engine.play_local(queue, index, resume).await?;
     Ok(Json(json!({ "handled": true })))
 }
 
@@ -809,8 +849,11 @@ async fn collection_page(State(st): Shared, Path((kind, id)): Path<(String, Stri
         });
     }
     let mut page = load_collection(&st, &kind, &id).await?;
+    let origin = format!("http://{}:{}", st.config.api.host, st.config.api.port);
     for t in page.tracks.iter_mut().filter(|t| t.uri.starts_with("spotify:local:")) {
-        t.local_file = st.local.present(&t.uri).is_some();
+        let found = st.local.present(&t.uri);
+        t.image = found.as_ref().and_then(|track| track.art_path()).map(|path| format!("{origin}{path}"));
+        t.local_file = found.is_some();
     }
     Ok(Json(page))
 }
@@ -852,7 +895,19 @@ async fn load_collection(st: &AppState, kind: &str, id: &str) -> anyhow::Result<
             page
         }
         _ => match collection::liked(&st.web, &me).await {
-            Ok(page) => page,
+            Ok(mut page) => {
+                let missing: Vec<collection::TrackRow> = match st.engine.session().await {
+                    Some(session) => crate::native::collection_set(&session, "collection")
+                        .await
+                        .iter()
+                        .filter(|uri| uri.starts_with("spotify:local:") && !page.tracks.iter().any(|t| &t.uri == *uri))
+                        .filter_map(|uri| collection::local_row(uri))
+                        .collect(),
+                    None => Vec::new(),
+                };
+                page.tracks.splice(0..0, missing);
+                page
+            }
             Err(web_err) => match st.engine.session().await {
                 Some(session) => collection::liked_native(&session, &me)
                     .await

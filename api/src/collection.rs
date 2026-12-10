@@ -152,6 +152,24 @@ pub fn artists(v: &Value) -> Vec<ArtistRef> {
         .unwrap_or_default()
 }
 
+pub fn local_row(uri: &str) -> Option<TrackRow> {
+    let local = crate::local::parse_uri(uri)?;
+    Some(TrackRow {
+        id: String::new(),
+        uri: uri.to_owned(),
+        album_id: String::new(),
+        name: local.title,
+        artists: if local.artist.is_empty() { Vec::new() } else { vec![ArtistRef { id: String::new(), name: local.artist }] },
+        album: local.album,
+        image: None,
+        duration: format_duration(local.seconds as u64 * 1000),
+        explicit: false,
+        added: String::new(),
+        added_by: String::new(),
+        local_file: false,
+    })
+}
+
 pub fn track_row(track: &Value, added_at: &str, added_by: String) -> Option<TrackRow> {
     let id = s(track, "id");
     let uri = s(track, "uri");
@@ -328,14 +346,15 @@ pub async fn liked_native(session: &librespot::core::session::Session, me: &Me) 
     let items: Vec<(String, i64)> = crate::native::collection_items(session, "collection")
         .await?
         .into_iter()
-        .filter(|(u, _)| u.starts_with("spotify:track:"))
+        .filter(|(u, _)| u.starts_with("spotify:track:") || u.starts_with("spotify:local:"))
         .collect();
     if items.is_empty() {
         anyhow::bail!("liked songs are unavailable right now");
     }
     let uris: Vec<String> = items.iter().map(|(u, _)| u.clone()).collect();
     let mut cache = track_cache().lock().await.clone();
-    let mut rows: Vec<Option<(TrackRow, u64)>> = uris.iter().map(|u| cache.get(u).cloned()).collect();
+    let local = |uri: &str| local_row(uri).map(|row| (row, crate::local::parse_uri(uri).map(|l| l.seconds as u64 * 1000).unwrap_or(0)));
+    let mut rows: Vec<Option<(TrackRow, u64)>> = uris.iter().map(|u| if u.starts_with("spotify:local:") { local(u) } else { cache.get(u).cloned() }).collect();
     let started = std::time::Instant::now();
     for (round, width) in [(0u64, 8usize), (2, 4), (4, 2), (6, 1)] {
         let missing: Vec<usize> = rows.iter().enumerate().filter(|(_, r)| r.is_none()).map(|(i, _)| i).collect();

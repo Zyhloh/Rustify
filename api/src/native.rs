@@ -415,7 +415,7 @@ fn field_varint(body: &mut Vec<u8>, field: u8, mut value: u64) {
 
 pub async fn collection_write(session: &Session, uri: &str, saved: bool) -> anyhow::Result<()> {
     let set = match uri.split(':').nth(1).unwrap_or_default() {
-        "track" | "album" => "collection",
+        "track" | "album" | "local" => "collection",
         "artist" => "artist",
         "show" => "show",
         "episode" => "listenlater",

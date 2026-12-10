@@ -40,9 +40,21 @@ fn init_logging() {
         .init();
 }
 
+fn exit_with_owner() {
+    if !std::env::args().any(|arg| arg == "--owned") {
+        return;
+    }
+    std::thread::spawn(|| {
+        let mut sink = [0u8; 64];
+        while matches!(std::io::Read::read(&mut std::io::stdin(), &mut sink), Ok(n) if n > 0) {}
+        std::process::exit(0);
+    });
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     init_logging();
+    exit_with_owner();
     let _ = rustls::crypto::ring::default_provider().install_default();
     std::panic::set_hook(Box::new(|info| tracing::error!("panic: {info}")));
 

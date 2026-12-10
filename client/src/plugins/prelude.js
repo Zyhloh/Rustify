@@ -155,6 +155,12 @@
     };
   };
 
+  const tagList = tags =>
+    (Array.isArray(tags) ? tags : typeof tags === "string" ? tags.split(",") : [])
+      .map(t => text(t, 24).trim())
+      .filter(Boolean)
+      .slice(0, 4);
+
   const NODE_TYPES = ["heading", "text", "button", "toggle", "slider", "input", "row", "divider", "image"];
 
   const normalize = (nodes, max) =>
@@ -173,6 +179,10 @@
         on: !!(n.checked ?? n.on),
         primary: !!n.primary,
         image: text(n.image ?? n.url, 500),
+        tags: tagList(n.tags),
+        index: text(n.index ?? n.number, 6),
+        active: !!n.active,
+        trailing: text(n.trailing ?? n.duration, 12),
       }));
 
 
@@ -268,7 +278,17 @@
             return "";
           };
           const parts = kids.map(textOf).map(t => t.trim()).filter(Boolean);
-          blocks.push({ type: "row", id, text: parts[0] || textOf(kids), sub: parts.slice(1).join(" • "), image: findImg(kids) || "" });
+          blocks.push({
+            type: "row",
+            id,
+            text: parts[0] || textOf(kids),
+            sub: parts.slice(1).join(" • "),
+            image: findImg(kids) || "",
+            tags: props["data-tags"],
+            index: props["data-index"],
+            active: !!props["data-active"],
+            trailing: props["data-trailing"],
+          });
           return;
         }
         if (tag === "img") {
@@ -481,8 +501,24 @@
     onPlay: cb => on("localplay", entry => typeof cb === "function" && cb(entry)),
   });
 
+  const lyricLines = lyrics => {
+    const list = typeof lyrics === "string" ? lyrics.split("\n") : Array.isArray(lyrics) ? lyrics : [];
+    return list.slice(0, 2000).map(line => {
+      if (line && typeof line === "object") {
+        const at = Number(line.time ?? line.startTime ?? line.start ?? line.startTimeMs);
+        return { text: text(line.text ?? line.words ?? line.line, 300), time: isFinite(at) && at >= 0 ? Math.round(at) : null };
+      }
+      return { text: text(line, 300), time: null };
+    });
+  };
+
   const AudioApi = Object.freeze({
-    load: track => call("audio", { action: "load", track: track || {} }),
+    load: track => {
+      const loaded = call("audio", { action: "load", track: track || {} });
+      if (track && track.lyrics) AudioApi.setLyrics(track.lyrics, track.id);
+      return loaded;
+    },
+    setLyrics: (lyrics, id) => call("audio.lyrics", { lines: lyricLines(lyrics), id: text(id, 100) }),
     play: () => call("audio", { action: "play" }),
     pause: () => call("audio", { action: "pause" }),
     toggle: () => call("audio", { action: "toggle" }),
@@ -499,7 +535,7 @@
         queueCard = section("queue")("queue", text(title || "Next up", 60));
         queueCard.onAction(id => audioEmit("select", { event: "select", id: String(id).replace(/^q:/, "") }));
       }
-      queueCard.render(list.map(t => ({ type: "row", id: "q:" + text(t.id, 60), text: text(t.title, 200), sub: text(t.artist, 200), image: text(t.image, 500) })));
+      queueCard.render(list.map(t => ({ type: "row", id: "q:" + text(t.id, 60), text: text(t.title, 200), sub: text(t.artist, 200), image: text(t.image, 500), tags: t.tags })));
     },
     get playing() {
       return ownsTrack() && state.isPlaying;

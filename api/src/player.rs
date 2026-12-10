@@ -37,6 +37,7 @@ pub struct Engine {
     audio: std::sync::Mutex<AudioSettings>,
     external: std::sync::Mutex<Option<External>>,
     local_queue: std::sync::Mutex<(Vec<ExternalTrack>, usize)>,
+    local_resume: std::sync::Mutex<Option<(Option<String>, Vec<String>)>>,
 }
 
 pub const LOCAL_PLAYER: &str = "@local";
@@ -150,6 +151,7 @@ impl Engine {
             audio: std::sync::Mutex::new(AudioSettings::default()),
             external: std::sync::Mutex::new(None),
             local_queue: std::sync::Mutex::new((Vec::new(), 0)),
+            local_resume: std::sync::Mutex::new(None),
         });
         tokio::spawn(Arc::clone(&engine).mirror_remote());
         engine
@@ -682,10 +684,13 @@ impl Engine {
         self.external.lock().ok().and_then(|e| e.as_ref().map(|e| e.plugin.clone()))
     }
 
-    pub async fn play_local(&self, queue: Vec<ExternalTrack>, index: usize) -> anyhow::Result<()> {
+    pub async fn play_local(&self, queue: Vec<ExternalTrack>, index: usize, resume: Option<(Option<String>, Vec<String>)>) -> anyhow::Result<()> {
         let Some(track) = queue.get(index).cloned() else { anyhow::bail!("nothing to play") };
         if let Ok(mut q) = self.local_queue.lock() {
             *q = (queue, index);
+        }
+        if let Ok(mut r) = self.local_resume.lock() {
+            *r = resume;
         }
         self.load_external(LOCAL_PLAYER, track).await
     }
@@ -712,7 +717,19 @@ impl Engine {
         if self.external_plugin().as_deref() == Some(LOCAL_PLAYER) {
             match event {
                 "ended" | "next" => {
-                    if !self.step_local(1).await && event == "ended" {
+                    if self.step_local(1).await {
+                        return;
+                    }
+                    let resume = self.local_resume.lock().ok().and_then(|mut r| r.take());
+                    let resumed = match resume {
+                        Some((context, uris)) => {
+                            let first = uris.first().cloned();
+                            let request = if context.is_some() { self.play(context, Vec::new(), first, false).await } else { self.play(None, uris, None, false).await };
+                            request.inspect_err(|e| tracing::warn!("continue after local file: {e:#}")).is_ok()
+                        }
+                        None => false,
+                    };
+                    if !resumed && event == "ended" {
                         self.update(|s| s.is_playing = false).await;
                     }
                 }
@@ -752,6 +769,7 @@ impl Engine {
             name: track.title.clone(),
             artists: if track.artist.is_empty() { Vec::new() } else { vec![crate::models::ArtistRef { id: String::new(), name: track.artist.clone() }] },
             album: track.album.clone(),
+            album_id: String::new(),
             image_small: image.clone(),
             image_large: image,
             duration_ms: 0,
@@ -1018,6 +1036,7 @@ fn now_playing(track: &Value) -> NowPlaying {
             .map(|a| ArtistRef { id: id_of(&text(a, "uri")), name: text(a, "name") })
             .collect(),
         album: text(&album, "name"),
+        album_id: Some(text(&album, "uri")).filter(|uri| uri.starts_with("spotify:album:")).map(|uri| id_of(&uri)).unwrap_or_default(),
         image_small: small,
         image_large: large,
         duration_ms: track.get("duration").or_else(|| track.get("duration_ms")).and_then(Value::as_u64).unwrap_or(0) as u32,

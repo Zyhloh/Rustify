@@ -59,9 +59,10 @@ impl Images {
         url.hash(&mut hasher);
         let path = self.dir.join(format!("{:016x}", hasher.finish()));
 
-        let bytes = match tokio::fs::read(&path).await {
-            Ok(bytes) => bytes,
-            Err(_) => {
+        let cached = if local_art(url) { None } else { tokio::fs::read(&path).await.ok() };
+        let bytes = match cached {
+            Some(bytes) => bytes,
+            None => {
                 if !trusted(url) {
                     return None;
                 }
@@ -73,7 +74,9 @@ impl Images {
                 if bytes.len() as u64 > MAX_BYTES {
                     return None;
                 }
-                let _ = tokio::fs::write(&path, &bytes).await;
+                if !local_art(url) {
+                    let _ = tokio::fs::write(&path, &bytes).await;
+                }
                 bytes
             }
         };
@@ -92,7 +95,17 @@ pub fn set_plugin_hosts(hosts: Vec<String>) {
     }
 }
 
+pub fn local_art(url: &str) -> bool {
+    reqwest::Url::parse(url).is_ok_and(|parsed| {
+        let token = parsed.path().strip_prefix("/local/art/").unwrap_or_default();
+        parsed.scheme() == "http" && parsed.host_str() == Some("127.0.0.1") && token.len() == 64 && token.bytes().all(|b| b.is_ascii_alphanumeric())
+    })
+}
+
 pub fn trusted(url: &str) -> bool {
+    if local_art(url) {
+        return true;
+    }
     if PLUGIN_HOSTS.read().is_ok_and(|hosts| !hosts.is_empty() && crate::plugins::manifest::host_allowed(&hosts, url)) {
         return true;
     }

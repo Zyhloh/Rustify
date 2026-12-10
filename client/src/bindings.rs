@@ -882,6 +882,16 @@ fn bind_player(app: &App, ctx: &Ctx) {
     });
 
     let (c, weak) = (ctx.clone(), app.as_weak());
+    player.on_open_album(move || {
+        if let Some(app) = weak.upgrade() {
+            let id = app.global::<Player>().get_album_id().to_string();
+            if !id.is_empty() {
+                c.navigate(&app, pages::Route::Collection { kind: "album".into(), id });
+            }
+        }
+    });
+
+    let (c, weak) = (ctx.clone(), app.as_weak());
     player.on_save_pressed(move || {
         if let Some(app) = weak.upgrade() {
             if !app.global::<Player>().get_likeable() {

@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { CardData, Store } from "store.slint";
+import { CardData, Store, Player } from "store.slint";
 
 export component IconButton inherits Rectangle {
     in property <string> icon;
@@ -47,6 +47,55 @@ export component IconButton inherits Rectangle {
         opacity: root.dot && root.active ? 1 : 0;
         transform-scale: root.dot && root.active ? 1 : 0;
         animate opacity, transform-scale { duration: 200ms; easing: ease-out; }
+    }
+}
+
+export component LinkText inherits Text {
+    in property <bool> enabled: true;
+    in property <color> idle: Theme.text-dim;
+    callback clicked();
+
+    color: ta.has-hover && root.enabled ? Theme.text : root.idle;
+    overflow: elide;
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+
+    if ta.has-hover && root.enabled: Rectangle {
+        x: 0;
+        y: parent.height - 2px;
+        width: min(parent.width, parent.preferred-width);
+        height: 1px;
+        background: Theme.text;
+    }
+}
+
+export component ArtistLinks inherits HorizontalLayout {
+    in property <length> size: 12px;
+    in property <int> weight: 400;
+    in property <color> idle: Theme.text-dim;
+
+    alignment: start;
+
+    for artist[i] in Player.artist-links: HorizontalLayout {
+        LinkText {
+            text: artist.name;
+            enabled: artist.id != "";
+            idle: root.idle;
+            font-size: root.size;
+            font-weight: root.weight;
+            clicked => { Store.open-artist(artist.id); }
+        }
+        if i < Player.artist-links.length - 1: Text {
+            text: ",";
+            color: root.idle;
+            font-size: root.size;
+            font-weight: root.weight;
+        }
+        if i < Player.artist-links.length - 1: Rectangle { width: root.size / 3; }
     }
 }
 

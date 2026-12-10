@@ -434,6 +434,11 @@ export global Picker {
     callback cancel();
 }
 
+export struct ArtistLink {
+    id: string,
+    name: string,
+}
+
 export global Player {
     in property <bool> ready;
     in property <bool> has-track;
@@ -441,6 +446,8 @@ export global Player {
     in property <bool> dj;
     in property <string> title;
     in property <string> artists;
+    in property <[ArtistLink]> artist-links;
+    in property <string> album-id;
     in property <string> track-uri;
     in property <string> track-alias;
     in property <bool> likeable: true;
@@ -468,6 +475,7 @@ export global Player {
     callback toggle-shuffle();
     callback cycle-repeat();
     callback save-pressed();
+    callback open-album();
 }
 
 export global Shell {
@@ -582,6 +590,10 @@ export struct PluginBlock {
     input: string,
     on: bool,
     primary: bool,
+    tags: [string],
+    index: string,
+    active: bool,
+    trailing: string,
     image-url: string,
     art: image,
 }

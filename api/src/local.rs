@@ -14,6 +14,7 @@ use std::{
 const EXTENSIONS: [&str; 7] = ["mp3", "m4a", "aac", "flac", "ogg", "opus", "wav"];
 const MAX_FILES: usize = 20_000;
 const MAX_DEPTH: usize = 8;
+const MAX_ART: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Settings {
@@ -21,6 +22,12 @@ pub struct Settings {
     pub enabled: bool,
     #[serde(default)]
     pub folders: Vec<String>,
+}
+
+impl LocalTrack {
+    pub fn art_path(&self) -> Option<String> {
+        self.art.then(|| format!("/local/art/{}", self.token))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -39,6 +46,8 @@ pub struct LocalTrack {
     pub modified: u64,
     #[serde(skip_serializing, default)]
     pub size: u64,
+    #[serde(skip_serializing, default)]
+    pub art: bool,
 }
 
 #[derive(Default)]
@@ -140,6 +149,7 @@ fn read(path: &Path, modified: u64, size: u64) -> Option<LocalTrack> {
     let artist = clean(tag.and_then(|t| t.artist())).unwrap_or_default();
     let album = clean(tag.and_then(|t| t.album())).unwrap_or_default();
     let id = hash(&path.to_string_lossy());
+    let art = tagged.as_ref().is_some_and(|t| t.tags().iter().any(|tag| !tag.pictures().is_empty()));
     Some(LocalTrack {
         uri: local_uri(&artist, &album, &title, duration_ms),
         id,
@@ -151,6 +161,7 @@ fn read(path: &Path, modified: u64, size: u64) -> Option<LocalTrack> {
         token: String::new(),
         modified,
         size,
+        art,
     })
 }
 
@@ -265,6 +276,19 @@ impl Library {
             return None;
         }
         self.by_token.read().ok()?.get(token).cloned()
+    }
+
+    pub fn art(&self, token: &str) -> Option<(Vec<u8>, &'static str)> {
+        let path = self.path_for_token(token)?;
+        let tagged = lofty::read_from_path(path).ok()?;
+        let picture = tagged.tags().iter().flat_map(|tag| tag.pictures()).find(|p| p.data().len() <= MAX_ART)?;
+        let kind = match picture.data() {
+            [0xff, 0xd8, ..] => "image/jpeg",
+            [0x89, b'P', b'N', b'G', ..] => "image/png",
+            [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "image/webp",
+            _ => return None,
+        };
+        Some((picture.data().to_vec(), kind))
     }
 
     pub fn matching(&self, uri: &str) -> Option<LocalTrack> {

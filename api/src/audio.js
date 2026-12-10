@@ -117,7 +117,7 @@
       limiter.release.value = 0.15;
       let node = source.connect(mono);
       for (const f of filters) node = node.connect(f);
-      node.connect(fader).connect(gain).connect(limiter).connect(ctx.destination);
+      node.connect(gain).connect(limiter).connect(fader).connect(ctx.destination);
       el.addEventListener("timeupdate", () => {
         const fade = Math.max(0, Math.min(12, Number(settings.fade) || 0));
         if (!fade || !isFinite(el.duration) || el.duration < fade * 3) {

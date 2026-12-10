@@ -57,6 +57,7 @@ pub enum UiOp {
     Hide { plugin: String, element: String, hidden: bool },
     Clipboard { plugin: String, text: String },
     Audio { plugin: String, payload: Value },
+    Lyrics { plugin: String, track: String, synced: bool, lines: Vec<(u64, String)> },
     Catalog { plugin: String, songs: Vec<(String, String, String)> },
     Render { plugin: String, id: String, nodes: Vec<Value> },
     Open { plugin: String, id: String },
@@ -426,6 +427,22 @@ impl Shared {
                     _ => return fail("audio action must be load, play, pause, toggle, seek or stop"),
                 }
                 self.ui(UiOp::Audio { plugin: id, payload: out })?;
+                Ok(String::new())
+            }
+            "audio.lyrics" => {
+                self.need("audio")?;
+                let rows = arg(payload, "lines").as_array().map(Vec::as_slice).unwrap_or_default();
+                let synced = rows.len() > 1 && rows.iter().all(|row| arg(row, "time").as_f64().is_some());
+                let mut lines: Vec<(u64, String)> = rows
+                    .iter()
+                    .take(2000)
+                    .map(|row| (arg(row, "time").as_f64().unwrap_or(0.0).clamp(0.0, 86_400_000.0) as u64, string(row, "text", 300)))
+                    .filter(|(_, text)| synced || !text.trim().is_empty())
+                    .collect();
+                if synced {
+                    lines.sort_by_key(|(at, _)| *at);
+                }
+                self.ui(UiOp::Lyrics { plugin: id, track: string(payload, "id", 100), synced, lines })?;
                 Ok(String::new())
             }
             "clipboard" => {
@@ -1399,5 +1416,25 @@ mod tests {
         assert!(catalogs.iter().any(|c| c.iter().any(|(uri, image, id)| uri == "spotify:local:Artist:Vault:Song:200" && image.is_empty() && id == "v1")));
         assert!(catalogs.iter().any(|c| c.len() == 1 && c[0].1 == "https://cdn.example.com/c.jpg" && c[0].2 == "v2"));
         assert!(ops.iter().any(|o| matches!(o, UiOp::Log { text, .. } if text == "bad 5")));
+    }
+    #[test]
+    fn row_tags_and_lyrics() {
+        let script = r##"
+            const page = Rustify.UI.Page("vault", "Vault", "list");
+            page.render([{ type: "row", id: "a", text: "Song", sub: "Artist", tags: ["STEM", "+1", "", "x".repeat(40), "five", "six"], index: 4, active: true, duration: "3:12" }]);
+            Rustify.Audio.setLyrics([{ time: 5000, text: "second" }, { time: 1000, text: "first" }], "song-1");
+            Rustify.Audio.setLyrics("one\n\ntwo");
+        "##;
+        let (p, ops, _, _) = net_plugin(&["audio"], script);
+        p.unwrap();
+        let ops = ops.lock().unwrap();
+        let row = ops.iter().find_map(|o| if let UiOp::Render { nodes, .. } = o { nodes.first().cloned() } else { None }).unwrap();
+        assert_eq!(row["tags"], json!(["STEM", "+1", "x".repeat(24), "five"]));
+        assert_eq!(row["index"], "4");
+        assert_eq!(row["active"], true);
+        assert_eq!(row["trailing"], "3:12");
+        let lyrics: Vec<_> = ops.iter().filter_map(|o| if let UiOp::Lyrics { track, synced, lines, .. } = o { Some((track.clone(), *synced, lines.clone())) } else { None }).collect();
+        assert_eq!(lyrics[0], ("song-1".to_string(), true, vec![(1000, "first".to_string()), (5000, "second".to_string())]));
+        assert_eq!(lyrics[1], (String::new(), false, vec![(0, "one".to_string()), (0, "two".to_string())]));
     }
 }

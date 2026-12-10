@@ -250,6 +250,15 @@ impl Ctx {
     }
 
     fn load_saved(&self, id: String) {
+        if id.starts_with("spotify:local:") {
+            let ctx = self.clone();
+            self.spawn(async move {
+                if let Ok(saved) = ctx.api.post_json::<models::SavedState>("/local/saved", json!({ "uri": id })).await {
+                    ctx.ui(move |app| pages::set_saved(app, &id, saved));
+                }
+            });
+            return;
+        }
         if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
             return;
         }
@@ -273,6 +282,11 @@ impl Ctx {
             self.update_saved(id, json!({ "liked": true }));
             return;
         }
+        if id.starts_with("spotify:local:") {
+            player.set_saved(false);
+            self.update_saved(id, json!({ "liked": false }));
+            return;
+        }
         let ctx = self.clone();
         self.spawn(async move {
             match ctx.api.get::<Vec<models::PlaylistOption>>("/playlists/editable").await {
@@ -285,11 +299,17 @@ impl Ctx {
     pub fn update_saved(&self, id: String, body: Value) {
         let ctx = self.clone();
         self.spawn(async move {
-            match ctx.api.post_json::<models::SavedState>(&format!("/saved/{id}"), body).await {
+            let request = if id.starts_with("spotify:local:") {
+                ctx.api.post_json::<models::SavedState>("/local/saved", json!({ "uri": id, "liked": body.get("liked") })).await
+            } else {
+                ctx.api.post_json::<models::SavedState>(&format!("/saved/{id}"), body).await
+            };
+            match request {
                 Ok(saved) => {
+                    let local = id.starts_with("spotify:local:");
                     ctx.ui(move |app| pages::set_saved(app, &id, saved));
                     if let Ok(route @ Route::Collection { .. }) = ctx.ui_value(|_| pages::current()).await
-                        && matches!(&route, Route::Collection { kind, .. } if kind == "playlist") {
+                        && matches!(&route, Route::Collection { kind, id: open } if kind == "playlist" || (kind == "collection" && open == "liked" && local)) {
                             ctx.load_route(route);
                         }
                 }
@@ -665,6 +685,11 @@ impl Ctx {
 
     pub fn load_lyrics(&self, app: &App, track_id: String) {
         crate::panels::begin_lyrics(app, &track_id);
+        let uri = app.global::<Player>().get_track_uri();
+        if uri.starts_with("plugin:") {
+            crate::panels::set_lyrics(app, &track_id, crate::plugins::lyrics(&uri));
+            return;
+        }
         let ctx = self.clone();
         self.spawn(async move {
             let lyrics = ctx.api.get::<crate::panels::Lyrics>(&format!("/lyrics/{track_id}")).await.ok();
@@ -908,7 +933,8 @@ impl Ctx {
         self.spawn(async move {
             let start = uris.get(index).cloned().unwrap_or_default();
             let following: Vec<String> = uris.iter().skip(index + 1).cloned().collect();
-            match ctx.api.post_json::<Value>("/local/play", json!({ "uris": uris, "index": index })).await {
+            let source = context.as_ref().map(|(uri, _)| uri.clone()).filter(|uri| uri.starts_with("spotify:"));
+            match ctx.api.post_json::<Value>("/local/play", json!({ "uris": uris, "index": index, "context": source })).await {
                 Ok(v) if v.get("handled").and_then(Value::as_bool) == Some(true) => {
                     if let Some((uri, title)) = context {
                         ctx.ui(move |app| {

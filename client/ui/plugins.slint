@@ -141,6 +141,21 @@ export component Block inherits VerticalLayout {
             padding-right: 8px;
             spacing: 12px;
 
+            if root.data.index != "" || root.data.active: Rectangle {
+                width: 24px;
+                if !root.data.active: Text {
+                    text: root.data.index;
+                    color: Theme.text-dim;
+                    font-size: 14px;
+                    horizontal-alignment: center;
+                }
+                if root.data.active: Icon {
+                    d: Icons.play;
+                    size: 14px;
+                    color: Theme.accent;
+                }
+            }
+
             if root.data.image-url != "": Rectangle {
                 y: 8px;
                 width: 40px;
@@ -152,10 +167,35 @@ export component Block inherits VerticalLayout {
             }
 
             VerticalLayout {
+                horizontal-stretch: 1;
                 alignment: center;
                 spacing: 2px;
-                Text { text: root.data.text; color: Theme.text; font-size: 15px; overflow: elide; }
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: 6px;
+                    for tag in root.data.tags: Rectangle {
+                        y: (parent.height - self.height) / 2;
+                        width: label.preferred-width + 12px;
+                        height: 18px;
+                        border-radius: 4px;
+                        background: #ffffff1f;
+                        label := Text {
+                            text: tag;
+                            color: Theme.text-dim;
+                            font-size: 11px;
+                            font-weight: 700;
+                        }
+                    }
+                    Text { text: root.data.text; color: root.data.active ? Theme.accent : Theme.text; font-size: 15px; overflow: elide; }
+                }
                 if root.data.sub != "": Text { text: root.data.sub; color: Theme.text-dim; font-size: 13px; overflow: elide; }
+            }
+
+            if root.data.trailing != "": Text {
+                text: root.data.trailing;
+                color: Theme.text-dim;
+                font-size: 13px;
+                vertical-alignment: center;
             }
         }
     }

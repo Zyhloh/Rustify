@@ -261,9 +261,27 @@ Needs the `audio` permission, and the stream must be on a website in `network`. 
 
 Also available: `play()`, `pause()`, `toggle()`, `seek(ms)`, `stop()`, and `playing`, `position` and `duration`.
 
-`Rustify.Audio.setQueue(items, title)` shows your own up-next list in Rustify's queue panel. Items are `{ id, title, artist, image }`. Clicking one sends a `select` event with its `id`. Pass an empty list to remove it. Code written for the browser's `new Audio(url)` also works: `play()`, `pause()`, `currentTime`, `duration`, `paused` and the `play`, `pause`, `timeupdate`, `ended` and `error` events. Set `title`, `artist` and `artwork` on it to show them in the player bar.
+`Rustify.Audio.setQueue(items, title)` shows your own up-next list in Rustify's queue panel. Items are `{ id, title, artist, image, tags }`. Clicking one sends a `select` event with its `id`. Pass an empty list to remove it. Code written for the browser's `new Audio(url)` also works: `play()`, `pause()`, `currentTime`, `duration`, `paused` and the `play`, `pause`, `timeupdate`, `ended` and `error` events. Set `title`, `artist` and `artwork` on it to show them in the player bar.
 
 The current track's URI is `plugin:<your id>:<track id>`, so `Rustify.Player.data` and events tell you when your audio is playing.
+
+#### Lyrics
+
+```js
+Rustify.Audio.setLyrics([
+  { time: 12400, text: "First line" },
+  { time: 15900, text: "Second line" },
+], "track-42");
+
+Rustify.Audio.setLyrics("First line\nSecond line");
+```
+
+Lyrics you set show on Rustify's lyrics page and in full screen while your audio plays.
+
+- Lines with a `time` in milliseconds are synced and follow the song. A plain string, or lines without times, show as unsynced text.
+- The second argument is the track `id` the lyrics belong to. Leave it out to use them for whatever your plugin is playing.
+- `Rustify.Audio.load({ ..., lyrics })` sets them in the same call.
+- Loading another track clears them. Up to 2,000 lines of 300 characters.
 
 ### Your songs in Spotify playlists
 
@@ -362,8 +380,31 @@ page.remove();
 | `toggle` | `id`, `text`, `sub`, `checked` | `(id, true or false)` |
 | `slider` | `id`, `text`, `value`, `min`, `max` | `(id, number)` when released |
 | `input` | `id`, `text`, `placeholder`, `value` | `(id, string)` on Enter |
-| `row` | `id`, `text`, `sub`, `image` | `(id)` on click |
+| `row` | `id`, `text`, `sub`, `image`, `tags`, `index`, `active`, `duration` | `(id)` on click |
 | `image` | `image` | |
+
+Rows can look like song rows:
+
+```js
+page.render(songs.map((song, i) => ({
+  type: "row",
+  id: song.id,
+  text: song.title,
+  sub: song.artist,
+  image: song.cover,
+  tags: ["STEM", "+1"],
+  index: i + 1,
+  active: song.id === playingId,
+  duration: "3:12",
+})));
+```
+
+- `tags`: up to 4 short badges (24 characters each) shown before the title.
+- `index`: a number shown at the start of the row.
+- `active`: marks the row as the one playing. The title turns the accent color and the number becomes a play icon.
+- `duration`: short text at the end of the row.
+
+In React-style rows, set `data-tags` (an array or a comma-separated string), `data-index`, `data-active` and `data-trailing` on the element with `onClick`.
 
 Images must be Spotify artwork URLs, or come from a website in the plugin's `network` list. Other hosts are ignored. A page holds up to 300 blocks.
 

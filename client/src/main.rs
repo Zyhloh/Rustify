@@ -16,6 +16,8 @@ mod pages;
 mod podcast;
 mod prefs;
 mod sidecar;
+#[cfg(windows)]
+mod taskbar;
 mod panels;
 mod plugins;
 mod search;
@@ -82,6 +84,8 @@ fn main() -> anyhow::Result<()> {
     ticker.start(TimerMode::Repeated, Duration::from_millis(250), move || {
         if let Some(app) = weak.upgrade() {
             state::tick(&app);
+            #[cfg(windows)]
+            taskbar::sync(&app);
         }
     });
 

@@ -90,6 +90,7 @@ struct State {
     last_state: Option<String>,
     last_track: String,
     last_audio: Option<(String, u64)>,
+    lyrics: Option<(String, String, crate::panels::Lyrics)>,
     catalog: std::collections::HashMap<String, CatalogSong>,
     last_playing: Option<bool>,
     query: String,
@@ -552,6 +553,11 @@ pub fn catalog_uri(plugin: &str, id: &str) -> Option<String> {
     STATE.with(|s| s.borrow().catalog.iter().find(|(_, song)| song.plugin == plugin && song.id == id).map(|(uri, _)| uri.clone()))
 }
 
+pub fn lyrics(uri: &str) -> Option<crate::panels::Lyrics> {
+    let (plugin, track) = uri.strip_prefix("plugin:")?.split_once(':')?;
+    STATE.with(|s| s.borrow().lyrics.as_ref().filter(|(owner, id, _)| owner == plugin && (id.is_empty() || id == track)).map(|(_, _, lyrics)| lyrics.clone()))
+}
+
 pub fn catalog_song(uri: &str) -> Option<CatalogSong> {
     STATE.with(|s| {
         let s = s.borrow();
@@ -569,6 +575,9 @@ fn clear_plugin(s: &mut State, id: &str) {
     s.pages.retain(|(p, _), _| p != id);
     s.blocks.retain(|(p, _), _| p != id);
     s.themes.remove(id);
+    if s.lyrics.as_ref().is_some_and(|(owner, _, _)| owner == id) {
+        s.lyrics = None;
+    }
     if s.sections.keys().any(|(p, _)| p == id) {
         s.sections.retain(|(p, _), _| p != id);
         rebuild_sections(s);
@@ -769,6 +778,7 @@ fn block(node: &Value) -> PluginBlock {
     let image = node.get("image").and_then(Value::as_str).unwrap_or_default();
     let image_url = if crate::images::trusted(image) { crate::images::key(image, 160) } else { String::new() };
     let (min, max) = (num("min", 0.0), num("max", 1.0));
+    let tags: Vec<SharedString> = node.get("tags").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).take(4).map(SharedString::from).collect();
     PluginBlock {
         kind: text("type"),
         id: text("id"),
@@ -780,6 +790,10 @@ fn block(node: &Value) -> PluginBlock {
         input: text("input"),
         on: node.get("on").and_then(Value::as_bool).unwrap_or(false),
         primary: node.get("primary").and_then(Value::as_bool).unwrap_or(false),
+        tags: ModelRc::new(VecModel::from(tags)),
+        index: text("index"),
+        active: node.get("active").and_then(Value::as_bool).unwrap_or(false),
+        trailing: text("trailing"),
         art: crate::state::cached(&image_url),
         image_url: image_url.into(),
     }
@@ -791,6 +805,7 @@ fn apply(app: &App, op: UiOp) {
     let mut themes = false;
     let mut navigate = None;
     let mut audio = None;
+    let mut lyrics = false;
     STATE.with(|s| {
         let mut s = s.borrow_mut();
         match op {
@@ -896,7 +911,16 @@ fn apply(app: &App, op: UiOp) {
                     }
                 }
             }
+            UiOp::Lyrics { plugin, track, synced, lines } => {
+                let provider = s.found.iter().filter_map(|f| f.manifest.as_ref()).find(|m| m.id == plugin).map(|m| m.name.clone()).unwrap_or_default();
+                let lines = lines.into_iter().map(|(start_ms, text)| crate::panels::Line { start_ms, text }).collect();
+                s.lyrics = Some((plugin, track, crate::panels::Lyrics { synced, lines, background: String::new(), provider }));
+                lyrics = true;
+            }
             UiOp::Audio { plugin, mut payload } => {
+                if payload["action"] == "load" {
+                    s.lyrics = None;
+                }
                 payload["plugin"] = json!(plugin);
                 audio = Some(payload);
             }
@@ -961,6 +985,10 @@ fn apply(app: &App, op: UiOp) {
     });
     if let Some(payload) = audio {
         post_audio(payload);
+    }
+    if lyrics {
+        let player = app.global::<Player>();
+        crate::panels::set_lyrics(app, &player.get_track_id(), self::lyrics(&player.get_track_uri()));
     }
     if themes {
         reset_theme(app);

@@ -83,15 +83,24 @@ pub fn open(app: &App, ctx: &Ctx, track: TrackData, x: f32, y: f32) {
         let c = ctx.clone();
         let uri = track_uri_of();
         ctx.spawn(async move {
-            if let Ok(options) = c.api.get::<Vec<models::PlaylistOption>>("/playlists/editable").await {
-                let loader = c.clone();
-                c.ui(move |app| {
-                    if app.global::<Menu>().get_track_id() == uri.as_str() {
-                        pages::set_options(options);
-                        loader.load_images(rebuild_playlists(app));
-                    }
-                });
-            }
+            let (saved, options) = tokio::join!(
+                c.api.post_json::<SavedState>("/local/saved", json!({ "uri": uri })),
+                c.api.get::<Vec<models::PlaylistOption>>("/playlists/editable"),
+            );
+            let loader = c.clone();
+            c.ui(move |app| {
+                let menu = app.global::<Menu>();
+                if menu.get_track_id() != uri.as_str() {
+                    return;
+                }
+                if let Ok(saved) = saved {
+                    menu.set_liked(saved.liked);
+                }
+                if let Ok(options) = options {
+                    pages::set_options(options);
+                    loader.load_images(rebuild_playlists(app));
+                }
+            });
         });
         return;
     }
@@ -235,7 +244,7 @@ pub fn action(app: &App, ctx: &Ctx, action: &str) {
     match action {
         "like" => {
             let liked = !app.global::<Menu>().get_liked();
-            ctx.update_saved(id, json!({ "liked": liked }));
+            ctx.update_saved(if uri.starts_with("spotify:local:") { uri } else { id }, json!({ "liked": liked }));
             toast(app, if liked { "Added to Liked Songs" } else { "Removed from Liked Songs" });
         }
         "queue" => {

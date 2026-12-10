@@ -29,13 +29,13 @@ Rustify takes a different approach:
 ## Features
 
 - Home, search, Your Library, playlists, albums, artists, podcasts, Liked Songs, What's New and Recents
-- Playback controls, queue, shuffle, repeat, media keys and Windows media overlay
+- Playback controls, queue, shuffle, repeat, media keys, Windows media overlay and taskbar preview buttons
 - Spotify Connect: see other devices, transfer playback, control remote playback
 - Playlist management: create, edit, delete, add and remove tracks
 - Spotify DJ, synced lyrics, credits and friend activity
 - 6-band equalizer with presets, volume normalization, Very High / High streaming quality
 - Miniplayer, and a full screen view with synced lyrics
-- Local files: play music from your own folders and add it to your Spotify playlists, like Spotify's app
+- Local files: play music from your own folders with its cover art, and add it to your Spotify playlists and Liked Songs, like Spotify's app
 - Plugins and themes: install from a file, GitHub or drag and drop, with a safety check and a Spicetify compatibility layer
 - Disk caching and request pacing to stay within Spotify API rate limits
 

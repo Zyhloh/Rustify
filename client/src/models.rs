@@ -71,6 +71,8 @@ pub struct NowPlaying {
     pub artists: Vec<ArtistRef>,
     #[serde(default)]
     pub album: String,
+    #[serde(default)]
+    pub album_id: String,
     pub image_small: Option<String>,
     pub image_large: Option<String>,
     pub duration_ms: u32,
